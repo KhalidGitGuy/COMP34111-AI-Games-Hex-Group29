@@ -5,20 +5,19 @@ class TreeNode:
         self.children = children
         self.parent = parent
         
-    def set_data(self, data):
-        self.data = data
-    def get_data(self):
+    @property
+    def data(self):
         return self.data
     
-    def set_children(self, data):
-        self.children = data
-    def get_children(self):
+    @property
+    def children(self) -> list:
         return self.children
     def add_child(self, child):
         if child not in self.children:
             self.children.append(child)
             
-    def get_parent(self):
+    @property
+    def parent(self):
         return self.parent
         
 class MCTSNode(TreeNode):
@@ -27,12 +26,14 @@ class MCTSNode(TreeNode):
         self.times_visited = 0
         self.wins = 0
         
-    def get_visits(self):
+    @property
+    def visits(self) -> int:
         return self.times_visited
     def visit(self):
         self.times_visited += 1
-    
-    def get_wins(self):
+        
+    @property
+    def wins(self) -> int:
         return self.wins
-    def add_win(self, score):
+    def add_win(self, score: int):
         self.wins += score

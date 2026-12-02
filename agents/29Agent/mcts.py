@@ -6,7 +6,7 @@ import random
 from node import MCTSNode
 
 class MCTS:
-    def __init__(self, game, exploration=sqrt(2)):
+    def __init__(self, game, exploration: float=sqrt(2)):
         # game object to search through
         self.game = game
         # exploration constant
@@ -14,15 +14,21 @@ class MCTS:
         # initialise a tree to search from a root node
         self.root = MCTSNode(game)
         
-    def run(self):
-        selected = self.select()
+    def run(self) -> MCTSNode:
+        """
+        Runs the MCTS algorithm and returns the best node
+        Returns:
+            MCTSNode: The best child of the root to move to
+        """
+        # TODO should iterate a certain number of times under a limit
+        selected = self.select(self.root)
         self.expand(selected)
         expanded_node = self.get_best_child(selected)
         score = self.simulate(expanded_node)
         self.backpropagate(node=expanded_node, score=score)
         return self.best_node()
         
-    def uct(self, node, total_visits=0):
+    def uct(self, node: MCTSNode, total_visits: int=0) -> float:
         """
         UCT Algorithm by combining exploitation and exploration
         Args:
@@ -32,84 +38,80 @@ class MCTS:
             float: calculated UCT value
         """
         # unvisited node returns infinite
-        if node.get_wins() == 0:
+        if node.wins == 0:
             return inf
-        # calculate exploitation and exploration values
-        exploit = node.get_wins() / node.get_visits()
-        explore = self.c * sqrt(log(total_visits) / node.get_visits())
+        
+        exploit = node.wins / node.visits
+        explore = self.c * sqrt(log(total_visits) / node.visits)
         return exploit + explore
     
-    def get_best_child(self, node):
+    def get_best_child(self, node: MCTSNode) -> MCTSNode:
         """
-        Get the best child from a node
+        Get the node with the highest UCT value
         Args:
             node (MCTSNode): Parent node
 
         Returns:
             MCTSNode: The best child of this parent node
         """
-        children = node.get_children()
-        return max(children, key=self.uct(node))
+        return max(node.children,
+                   key=self.uct(node,
+                                total_visits=node.visits))
         
-    def select(self):
+    def best_node(self) -> MCTSNode:
         """
-        Selection stage of MCTS using UCT (Upper Confidence Bound for Trees) 
-        as  a selection rule
+        Get the optimal child using UCT select
+        Returns:
+            MCTSNode: The child with the highest UCT value
         """
-        # recursive search the tree 
-        def search(node=self.root):
-            # check if node expanded
-            if node.get_nodes() != []:
-                return search(self.get_best_child(node))
-            else:
-                return node
-        # search starting from the root
-        return search()
+        return self.get_best_child(self.root)
         
-    def expand(self, node):
-        # content of the node should be the game state
-        # TODO placeholder: should get legal moves from that game state
-        moves_from_node = node.get_data().get_legal_moves()
-        node.set_children(moves_from_node)
-        
-    def simulate(self, node):
+    def select(self, node: MCTSNode) -> MCTSNode:
         """
-        Rollout from the specified node
+        Recursively select using UCT (Upper Confidence Bound for Trees) 
+        as the selection rule
+        Returns:
+            MCTSNode: The selected node chosen under UCT
+        """
+        # check if node expanded
+        if node.children != []:
+            return self.select(self.get_best_child(node))
+        else:
+            return node
+        
+    def expand(self, node: MCTSNode):
+        """
+        Add this node's children from the game to the search tree
         Args:
-            node (MCTSNode): Node to rollout from
+            node (MCTSNode): Node to expand
         """
-        current_node = node
-        # repeat until end of game
-        # TODO win function should return none or winner
+        # TODO placeholder: should get legal moves from a game state
+        for move in (node.data.get_legal_moves()):
+            node.add_child(move)
         
-        # NOTE iterative version if needed
-        # while not(current_node.get_data().win()):
-        #     # iterate through random nodes until the end
-        #     # TODO should pick a random move and make that move to get next state
-        #     possible_moves = current_node.get_data().get_legal_moves()
-        #     next_node = current_node.get_data().make_move()
-        #     current_node = next_node
-            
-        def rollout(node):
-            """
-            Recursively rollout from a given node
-            Args:
-                node (MCTSNode): Node to start rollout from
+    def simulate(self, node: MCTSNode) -> int:
+        """
+        Recursively rollout from a given node
+        Args:
+            node (MCTSNode): Node to start rollout from
 
-            Returns:
-                int: Value of the simulated game (1: win, -1: loss)
-            """
-            if node.get_data().win():
-                return current_node.get_data().win()
-            else:
-                # TODO should make a random move to get next state
-                possible_moves = node.get_data().get_legal_moves()
-                move = random.choice(possible_moves)
-                return rollout(current_node.get_data().make_move(move))
+        Returns:
+            int: Value of the simulated game (1: win, -1: loss)
+        """
+        # TODO check which player wins, otherwise None
+        if node.data.win():
+            return node.data.win()
+        else:
+            # TODO should make a random move to get next state
+            possible_moves = node.data.get_legal_moves()
+            # returns for a drawn game, should not be possible if working correct
+            if len(possible_moves) == 0:
+                return 0
+            move = random.choice(possible_moves)
+            return self.simulate(node.data.make_move(move))
             
-        return rollout(node)
         
-    def backpropagate(self, node, score):
+    def backpropagate(self, node: MCTSNode, score: int):
         """
         Recursive function to backpropogate through the tree
         Args:
@@ -119,14 +121,7 @@ class MCTS:
         node.visit()
         node.add_win(score)
         # recursive propagate through tree to root
-        if node.get_parent():
-            self.backpropagate(node.get_parent(), score=score)
+        if node.parent:
+            self.backpropagate(node.parent, score=score)
             
-    def best_node(self):
-        """
-        Get the optimal node using UCT select
-        Returns:
-            MCTSNode: The child with the highest UCT value
-        """
-        return self.get_best_child(self.root)
         
