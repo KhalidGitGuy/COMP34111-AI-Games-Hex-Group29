@@ -5,8 +5,10 @@ import random
 from copy import deepcopy
 
 from node import MCTSNode
+
 from src.Board import Board
 from src.Move import Move
+from src.Colour import Colour
 
 class MCTS:
     """Contains functionality to run through MCTS
@@ -46,7 +48,7 @@ class MCTS:
             selected, col = self.select(self.root, self.colour)
             if self.expand(selected, col):
                 sim_node = self.get_best_child(selected)
-                col = (col+1)%2
+                col = Colour.opposite(col)
             else: sim_node = selected
             score = self.simulate(sim_node, col)
             self.backpropagate(node=sim_node, score=score)
@@ -73,7 +75,7 @@ class MCTS:
     
     def get_empty_mv(self) -> list[Move]:
         e = []
-        for row in self.game.tiles: e.extend([Move(t.x,t.y) for t in row if not(t.is_visited)])
+        for row in self.game.tiles: e.extend([Move(t.x,t.y) for t in row if t.colour==None])
         return e
         
     def get_best_child(self, node: MCTSNode) -> MCTSNode:
@@ -107,8 +109,8 @@ class MCTS:
         if len(node.children) > 0:
             best_child = self.get_best_child(node)
             self.game.set_tile_colour(best_child.data.x, best_child.data.y, col)
-            return self.select(best_child, (col+1)%2)
-        else: return node, (col+1)%2
+            return self.select(best_child, Colour.opposite(col))
+        else: return node, Colour.opposite(col)
         
     def expand(self, node: MCTSNode, col) -> bool:
         """
@@ -116,9 +118,10 @@ class MCTS:
         Args:
             node (MCTSNode): Node to expand
         """
-        self.game.set_tile_colour(node.data.x,node.data.y,col)
+        if node.data:
+            self.game.set_tile_colour(node.data.x,node.data.y,col)
         mvs = self.get_empty_mv()
-        if self.game.has_ended(0) or self.game.has_ended(1) or len(mvs) == 0: return False
+        if self.game.has_ended(self.colour) or self.game.has_ended(Colour.opposite(self.colour)) or len(mvs) == 0: return False
         # should get legal moves from a game state
         for mv in mvs: node.add_child(MCTSNode(data=mv,
                                                children=[],
@@ -139,12 +142,12 @@ class MCTS:
         self.game.set_tile_colour(node.data.x, node.data.y, col)
         if depth == self.max_depth: return 0
         if self.game.has_ended(self.colour): return 1
-        elif self.game.has_ended((self.colour+1)%2): return -1
+        elif self.game.has_ended(Colour.opposite(self.colour)): return -1
         else:
             possible_moves = self.get_empty_mv()
             if len(possible_moves) == 0: return 0
             sim_mv = random.choice(possible_moves)
-            return self.simulate(MCTSNode(sim_mv), (col+1)%2, depth+1)
+            return self.simulate(MCTSNode(sim_mv), Colour.opposite(col), depth+1)
             
     def backpropagate(self, node: MCTSNode, score: int):
         """
