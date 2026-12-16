@@ -1,33 +1,33 @@
-from math import sqrt
-from math import log
-from math import inf
+
+from math import sqrt, log, inf
+from copy import deepcopy
 import random
 
 from node import MCTSNode
+from heuristics import rollout_move, prioritise_moves
+from connectivity import HexConnectivity
+from move_pool import MovePool
 
 from src.Board import Board
 from src.Move import Move
 from src.Colour import Colour
 
+
 class MCTS:
-    """Contains functionality to run through MCTS
-    
-    Attributes:
-        game: Contains functionality for the given game e.g. Board
-        c (float): Exploration constant for UCT
-        root (MCTSNode): Empty node representing no moves made,
-            each node contains a move on the board
-        colour: The var representing the player MCTS is playing from enum
-        iter: Max iterations MCTS to run 
-        max_depth: Maximum recursion to simulate for
-        c_rave (int): Number of UCT explorations before stopping RAVE evaluating
-        
-        r_nodes (list): List of simulated nodes to update RAVE stats
-        
-        """
-    def __init__(self, game: Board, colour,
-                 exploration: float=sqrt(2), iter: int=1000, max_depth: int=1000,
-                 stop_rave: int= 200):
+    """Optimised Monte Carlo Tree Search with RAVE,
+    Hex heuristics, Union-Find and fast move removal."""
+
+    def __init__(
+        self,
+        game: Board,
+        colour,
+        exploration: float = sqrt(2),
+        iter: int = 1000,
+        max_depth: int = 1000,
+        stop_rave: int = 200,
+        use_heuristics: bool = True,
+        prune_limit: int | None = None
+    ):
         self.game = game
         self.c = exploration
         self.root = MCTSNode(data=None, children=[])
@@ -35,145 +35,355 @@ class MCTS:
         self.iter = iter
         self.max_depth = max_depth
         self.c_rave = stop_rave
-        
+
+        self.use_heuristics = use_heuristics
+        self.prune_limit = prune_limit
+
         self.r_nodes = []
-        
+        self.played_moves = []
+
     def run(self) -> Move:
-        """
-        Runs the MCTS algorithm and returns the best node
-        Returns:
-            Move: The best move from the root to move to
-        """
-        for _ in range(self.iter):
-            selected, col = self.select(self.root, self.colour)
-            if self.expand(selected, col):
-                sim_node = self.get_best_child(selected)
-                col = Colour.opposite(col)
-            else: sim_node = selected
-            score = self.simulate(sim_node, col)
-            self.backpropagate(node=sim_node, score=score)
-            for i in range(self.game.size):
-                for j in range(self.game.size): self.game.set_tile_colour(i,j,None)
-            self.r_nodes = []
-        return self.best_move()
-    
-    def uct(self, node: MCTSNode, total_visits: int=0) -> float:
-        """
-        UCT Algorithm by combining exploitation and exploration
-        Calculate RAVE value if applicable
-        Args:
-            node (MCTSNode): Node to check UCT value
-            total_visits (int): Total visits to the parent node
-        Returns:
-            float: calculated UCT value
-        """
-        # unvisited node returns infinite
-        if node.visits == 0: return inf
-        
-        exploit = node._wins / node.visits
-        explore = self.c * sqrt(log(total_visits) / node.visits)
-        value = explore+exploit
-        
-        if node.visits < self.c_rave:
-            if node.r_visits == 0: return inf
-            else: rave = node._r_wins / node._r_visits
-            a = max(0, (1-(node.visits/self.c_rave)))
-            value = a*rave + (1-a)*(value)
-            
-        return value
-    
+        """Run MCTS without modifying the original board."""
+
+        original_game = self.game
+        self.game = deepcopy(original_game)
+
+        initial_board = [
+            [tile.colour for tile in row]
+            for row in self.game.tiles
+        ]
+
+        self.root = MCTSNode(data=None, children=[])
+
+        try:
+            if not self.get_empty_mv():
+                raise ValueError("No legal moves available")
+
+            if (
+                self.game.has_ended(self.colour)
+                or self.game.has_ended(
+                    Colour.opposite(self.colour)
+                )
+            ):
+                raise ValueError("Game has already ended")
+
+            for _ in range(max(1, self.iter)):
+                self.r_nodes = []
+                self.played_moves = []
+
+                selected, col = self.select(
+                    self.root, self.colour
+                )
+
+                if self.expand(selected, col):
+                    sim_node = self.get_best_child(
+                        selected, col
+                    )
+
+                    move = sim_node.data
+
+                    self.game.set_tile_colour(
+                        move.x, move.y, col
+                    )
+
+                    self.played_moves.append((move, col))
+
+                    score = self.simulate(
+                        sim_node,
+                        Colour.opposite(col)
+                    )
+
+                else:
+                    sim_node = selected
+                    score = self.simulate(sim_node, col)
+
+                self.backpropagate(sim_node, score)
+
+                # Restore the original board position.
+                for x in range(self.game.size):
+                    for y in range(self.game.size):
+                        self.game.set_tile_colour(
+                            x, y, initial_board[x][y]
+                        )
+
+            return self.best_move()
+
+        finally:
+            self.game = original_game
+
+    def uct(
+        self,
+        node: MCTSNode,
+        total_visits: int = 1,
+        col=None
+    ) -> float:
+        """Calculate UCT with optional RAVE blending."""
+
+        if node.visits == 0:
+            return inf
+
+        if col is None:
+            col = self.colour
+
+        sign = 1 if col == self.colour else -1
+
+        exploit = sign * node.wins / node.visits
+
+        explore = self.c * sqrt(
+            log(max(1, total_visits)) / node.visits
+        )
+
+        if (
+            self.c_rave > 0
+            and node.visits < self.c_rave
+            and node.r_visits > 0
+        ):
+            rave = sign * node.r_wins / node.r_visits
+
+            alpha = max(
+                0.0,
+                1.0 - node.visits / self.c_rave
+            )
+
+            exploit = (
+                alpha * rave
+                + (1.0 - alpha) * exploit
+            )
+
+        return exploit + explore
+
     def get_empty_mv(self) -> list[Move]:
-        """Return the uncoloured tiles on the board"""
-        e = []
-        for row in self.game.tiles: e.extend([Move(t.x,t.y) for t in row if t.colour==None])
-        return e
-        
-    def get_best_child(self, node: MCTSNode) -> MCTSNode:
-        """
-        Get the node with the highest UCT value
-        Args:
-            node (MCTSNode): Parent node
+        """Return all legal empty board positions."""
 
-        Returns:
-            MCTSNode: The best child of this parent node
-        """
-        return max(node.children,
-                   key=lambda x: self.uct(x, total_visits=x.visits))
-        
+        return [
+            Move(tile.x, tile.y)
+            for row in self.game.tiles
+            for tile in row
+            if tile.colour is None
+        ]
+
+    def get_best_child(
+        self,
+        node: MCTSNode,
+        col=None
+    ) -> MCTSNode:
+        """Select the child with the highest UCT value."""
+
+        if col is None:
+            col = self.colour
+
+        return max(
+            node.children,
+            key=lambda child: self.uct(
+                child,
+                total_visits=node.visits,
+                col=col
+            )
+        )
+
     def best_move(self) -> Move:
-        """
-        Get the optimal move using UCT select
-        Returns:
-            Move: The move leading to the highest UCT value
-        """
-        return self.get_best_child(self.root).data
-        
-    def select(self, node: MCTSNode, col):
-        """
-        Recursively select using UCT (Upper Confidence Bound for Trees) 
-        as the selection rule
-        Returns:
-            MCTSNode: The selected node chosen under UCT
-        """
-        # check if node expanded
-        if len(node.children) > 0:
-            best_child = self.get_best_child(node)
-            self.game.set_tile_colour(best_child.data.x, best_child.data.y, col)
-            return self.select(best_child, Colour.opposite(col))
-        else: return node, Colour.opposite(col)
-        
-    def expand(self, node: MCTSNode, col) -> bool:
-        """
-        Add this node's children from the game to the search tree
-        Args:
-            node (MCTSNode): Node to expand
-        """
-        if node.data:
-            self.game.set_tile_colour(node.data.x,node.data.y,col)
-        mvs = self.get_empty_mv()
-        if self.game.has_ended(self.colour) or self.game.has_ended(Colour.opposite(self.colour)) or len(mvs) == 0: return False
-        # should get legal moves from a game state
-        for mv in mvs: node.add_child(MCTSNode(data=mv,
-                                               children=[],
-                                               parent=node))
-        return True
-        
-    def simulate(self, node: MCTSNode, col, depth=0) -> int:
-        """
-        Recursively rollout from a given node
-        Args:
-            node (MCTSNode): Node to start rollout from
-            col: Colour the simulation is playing for
-            depth (int): Current recursion depth
+        """Return the most visited move at the root."""
 
-        Returns:
-            int: Value of the simulated game (1: win, -1: loss)
-        """
-        self.r_nodes.append(node)
-        self.game.set_tile_colour(node.data.x, node.data.y, col)
-        if depth == self.max_depth: return 0
-        if self.game.has_ended(self.colour): return 1
-        elif self.game.has_ended(Colour.opposite(self.colour)): return -1
+        if not self.root.children:
+            moves = self.get_empty_mv()
+
+            if not moves:
+                raise ValueError("No legal moves available")
+
+            return random.choice(moves)
+
+        best = max(
+            self.root.children,
+            key=lambda child: (
+                child.visits,
+                child.wins / max(1, child.visits)
+            )
+        )
+
+        return best.data
+
+    def select(self, node: MCTSNode, col):
+        """Traverse the tree using UCT and RAVE."""
+
+        while node.children:
+            child = self.get_best_child(node, col)
+
+            move = child.data
+
+            self.game.set_tile_colour(
+                move.x, move.y, col
+            )
+
+            self.played_moves.append((move, col))
+
+            node = child
+            col = Colour.opposite(col)
+
+        return node, col
+
+    def expand(self, node: MCTSNode, col) -> bool:
+        """Expand promising legal moves."""
+
+        if (
+            self.game.has_ended(self.colour)
+            or self.game.has_ended(
+                Colour.opposite(self.colour)
+            )
+        ):
+            return False
+
+        moves = self.get_empty_mv()
+
+        if not moves:
+            return False
+
+        # Heuristic-guided move ordering.
+        if self.use_heuristics:
+            moves = prioritise_moves(
+                self.game,
+                moves,
+                col
+            )
+
+            # Optional move pruning.
+            if (
+                self.prune_limit is not None
+                and self.prune_limit > 0
+                and len(moves) > self.prune_limit
+            ):
+                moves = moves[:self.prune_limit]
+
         else:
-            possible_moves = self.get_empty_mv()
-            if len(possible_moves) == 0: return 0
-            sim_mv = random.choice(possible_moves)
-            return self.simulate(MCTSNode(sim_mv), Colour.opposite(col), depth+1)
-            
-    def backpropagate(self, node: MCTSNode, score: int):
-        """
-        Recursive function to backpropogate through the tree
-        Args:
-            node (MCTSNode): Current node to update statistics
-            score (int): Game outcome to update node value
-        """
-        node.visit()
-        node.add_win(score)
-        # update RAVE stats of siblings
-        for n in node.children:
-            if n in self.r_nodes:
-                n.add_r_win(score)
-                n.r_visit()
-        # recursive propagate through tree to root
-        if node.parent: self.backpropagate(node.parent, score=score)
-            
+            random.shuffle(moves)
+
+        for move in moves:
+            node.add_child(
+                MCTSNode(
+                    data=move,
+                    children=[],
+                    parent=node
+                )
+            )
+
+        return True
+
+    def simulate(
+        self,
+        node: MCTSNode,
+        col,
+        depth=0
+    ) -> int:
+        """Optimised rollout using Union-Find
+        and constant-time legal move removal."""
+
+        connectivity = HexConnectivity(self.game)
+
+        if connectivity.has_won(self.colour):
+            return 1
+
+        if connectivity.has_won(
+            Colour.opposite(self.colour)
+        ):
+            return -1
+
+        # Initialise the fast legal move pool.
+        pool = MovePool(self.get_empty_mv())
+
+        last_move = (
+            self.played_moves[-1][0]
+            if self.played_moves
+            else None
+        )
+
+        while pool and depth < self.max_depth:
+
+            if self.use_heuristics:
+                sim_mv = rollout_move(
+                    self.game,
+                    pool.moves,
+                    col,
+                    last_move
+                )
+
+                # Constant-time membership check.
+                if sim_mv not in pool:
+                    sim_mv = random.choice(pool.moves)
+
+            else:
+                sim_mv = random.choice(pool.moves)
+
+            # Apply the selected move.
+            self.game.set_tile_colour(
+                sim_mv.x,
+                sim_mv.y,
+                col
+            )
+
+            # Incrementally update connectivity.
+            connectivity.add_move(
+                sim_mv.x,
+                sim_mv.y,
+                col
+            )
+
+            # Record moves for AMAF/RAVE.
+            self.played_moves.append((sim_mv, col))
+
+            # Constant-time swap-and-pop removal.
+            pool.remove(sim_mv)
+
+            # Fast winner detection.
+            if connectivity.has_won(col):
+                return 1 if col == self.colour else -1
+
+            last_move = sim_mv
+            col = Colour.opposite(col)
+            depth += 1
+
+        return 0
+
+    def backpropagate(
+        self,
+        node: MCTSNode,
+        score: int
+    ):
+        """Update standard MCTS and RAVE statistics."""
+
+        path = []
+        current = node
+
+        while current is not None:
+            path.append(current)
+            current = current.parent
+
+        path.reverse()
+
+        for depth, current in enumerate(path):
+            current.visit()
+            current.add_win(score)
+
+            next_colour = (
+                self.colour
+                if depth % 2 == 0
+                else Colour.opposite(self.colour)
+            )
+
+            if not current.children:
+                continue
+
+            if self.c_rave <= 0:
+                continue
+
+            # AMAF/RAVE: consider moves played later
+            # in this simulation by the same player.
+            later_moves = {
+                move
+                for move, colour
+                in self.played_moves[depth:]
+                if colour == next_colour
+            }
+
+            for child in current.children:
+                if child.data in later_moves:
+                    child.add_r_win(score)
+                    child.r_visit()

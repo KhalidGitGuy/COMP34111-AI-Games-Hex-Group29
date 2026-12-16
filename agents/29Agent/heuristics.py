@@ -9,15 +9,13 @@ from src.Move import Move
 from src.Tile import Tile
 
 
-DIRECTIONS = tuple(zip(
-    Tile.I_DISPLACEMENTS,
-    Tile.J_DISPLACEMENTS
-))
+DIRECTIONS = tuple(
+    zip(Tile.I_DISPLACEMENTS, Tile.J_DISPLACEMENTS)
+)
 
 
 @lru_cache(maxsize=None)
 def neighbours(size, x, y):
-    """Return valid neighbouring cells."""
     return frozenset(
         (x + dx, y + dy)
         for dx, dy in DIRECTIONS
@@ -27,15 +25,30 @@ def neighbours(size, x, y):
 
 
 @lru_cache(maxsize=None)
+def centre_scores(size):
+    centre = (size - 1) / 2
+    denominator = max(1, size - 1)
+
+    return {
+        (x, y): 1.0 - (
+            abs(x - centre) + abs(y - centre)
+        ) / denominator
+        for x in range(size)
+        for y in range(size)
+    }
+
+
+@lru_cache(maxsize=None)
 def bridge_patterns(size):
-    """Precompute possible bridge configurations."""
     patterns = set()
 
     for x in range(size):
         for y in range(size):
+
             adjacent = sorted(neighbours(size, x, y))
 
             for a, b in combinations(adjacent, 2):
+
                 if b in neighbours(size, *a):
                     continue
 
@@ -54,7 +67,6 @@ def bridge_patterns(size):
 
 @lru_cache(maxsize=None)
 def bridge_index(size):
-    """Index bridges by endpoints and connecting cells."""
     endpoints = {}
     connectors = {}
 
@@ -70,61 +82,113 @@ def bridge_index(size):
     return endpoints, connectors
 
 
-def find_bridges(board: Board, colour: Colour):
-    """Identify intact friendly bridges."""
+@lru_cache(maxsize=None)
+def cached_move(x, y):
+    """Reuse immutable Move objects."""
+
+    return Move(x, y)
+
+
+@lru_cache(maxsize=None)
+def fast_geometry(size):
+    """Precompute geometry using flattened cell indices."""
+
+    count = size * size
+
+    neighbour_table = tuple(
+        tuple(
+            nx * size + ny
+            for nx, ny in neighbours(size, x, y)
+        )
+        for x in range(size)
+        for y in range(size)
+    )
+
+    centres = centre_scores(size)
+
+    centre_table = tuple(
+        centres[(x, y)]
+        for x in range(size)
+        for y in range(size)
+    )
+
+    patterns = []
+    endpoint_table = [[] for _ in range(count)]
+
+    for a, b, c, d in bridge_patterns(size):
+
+        ai = a[0] * size + a[1]
+        bi = b[0] * size + b[1]
+        ci = c[0] * size + c[1]
+        di = d[0] * size + d[1]
+
+        patterns.append((ai, bi, ci, di))
+
+        endpoint_table[ai].append((bi, ci, di))
+        endpoint_table[bi].append((ai, ci, di))
+
+    return (
+        neighbour_table,
+        centre_table,
+        tuple(patterns),
+        tuple(tuple(p) for p in endpoint_table)
+    )
+
+
+def find_bridges(board, colour):
     tiles = board.tiles
-    bridges = []
 
-    for a, b, c, d in bridge_patterns(board.size):
-        if (
-            tiles[a[0]][a[1]].colour == colour
-            and tiles[b[0]][b[1]].colour == colour
-            and tiles[c[0]][c[1]].colour is None
-            and tiles[d[0]][d[1]].colour is None
-        ):
-            bridges.append((a, b, c, d))
-
-    return bridges
+    return [
+        (a, b, c, d)
+        for a, b, c, d in bridge_patterns(board.size)
+        if tiles[a[0]][a[1]].colour == colour
+        and tiles[b[0]][b[1]].colour == colour
+        and tiles[c[0]][c[1]].colour is None
+        and tiles[d[0]][d[1]].colour is None
+    ]
 
 
-def bridge_repairs(board: Board, colour: Colour,
-                   last_move=None):
-    """Find available moves that repair attacked bridges."""
+def bridge_repairs(board, colour, last_move=None):
+    """Identify legal repairs for attacked bridges."""
+
     tiles = board.tiles
     opponent = Colour.opposite(colour)
     repairs = set()
 
     if last_move is not None:
         _, connectors = bridge_index(board.size)
+
         patterns = connectors.get(
             (last_move.x, last_move.y), ()
         )
+
     else:
         patterns = bridge_patterns(board.size)
 
     for a, b, c, d in patterns:
-        if (
-            tiles[a[0]][a[1]].colour != colour
-            or tiles[b[0]][b[1]].colour != colour
-        ):
+
+        if tiles[a[0]][a[1]].colour != colour:
+            continue
+
+        if tiles[b[0]][b[1]].colour != colour:
             continue
 
         c_colour = tiles[c[0]][c[1]].colour
         d_colour = tiles[d[0]][d[1]].colour
 
         if c_colour == opponent and d_colour is None:
-            repairs.add(Move(*d))
+            repairs.add(d)
 
         elif d_colour == opponent and c_colour is None:
-            repairs.add(Move(*c))
+            repairs.add(c)
 
-    return sorted(repairs, key=lambda m: (m.x, m.y))
+    return [
+        cached_move(x, y)
+        for x, y in sorted(repairs)
+    ]
 
 
-def bridge_creation_score(board: Board,
-                          move: Move,
-                          colour: Colour):
-    """Count intact bridges created by a candidate move."""
+def bridge_creation_score(board, move, colour):
     x, y = move.x, move.y
     size = board.size
     tiles = board.tiles
@@ -136,24 +200,28 @@ def bridge_creation_score(board: Board,
         return 0
 
     endpoints, _ = bridge_index(size)
+    position = (x, y)
     score = 0
 
-    for a, b, c, d in endpoints.get((x, y), ()):
-        other = b if a == (x, y) else a
+    for a, b, c, d in endpoints.get(position, ()):
 
-        if (
-            tiles[other[0]][other[1]].colour == colour
-            and tiles[c[0]][c[1]].colour is None
-            and tiles[d[0]][d[1]].colour is None
-        ):
+        other = b if a == position else a
+
+        if tiles[other[0]][other[1]].colour != colour:
+            continue
+
+        if tiles[c[0]][c[1]].colour is not None:
+            continue
+
+        if tiles[d[0]][d[1]].colour is None:
             score += 1
 
     return score
 
 
-def move_score(board: Board, move: Move,
-               colour: Colour):
-    """Evaluate a move using lightweight local features."""
+def move_score(board, move, colour):
+    """Full heuristic score for an individual move."""
+
     x, y = move.x, move.y
     size = board.size
     tiles = board.tiles
@@ -164,65 +232,185 @@ def move_score(board: Board, move: Move,
     if tiles[x][y].colour is not None:
         return float("-inf")
 
-    opponent = Colour.opposite(colour)
     friendly = 0
     enemy = 0
 
     for nx, ny in neighbours(size, x, y):
+
         tile_colour = tiles[nx][ny].colour
 
         if tile_colour == colour:
             friendly += 1
-        elif tile_colour == opponent:
+
+        elif tile_colour is not None:
             enemy += 1
 
     bridges = bridge_creation_score(
         board, move, colour
     )
 
-    centre = (size - 1) / 2
-
-    centre_score = (
-        1.0
-        - (abs(x - centre) + abs(y - centre))
-        / max(1, size - 1)
-    )
-
     return (
         4.0 * bridges
         + 2.0 * friendly
         + 0.5 * enemy
-        + centre_score
+        + centre_scores(size)[(x, y)]
     )
 
 
-def prioritise_moves(board: Board, moves,
-                     colour: Colour):
-    """Order legal moves without permanently removing any."""
-    repairs = set(bridge_repairs(board, colour))
+def fast_rollout_score(board, move, colour):
+    """Lightweight heuristic for simulations."""
 
-    return sorted(
-        moves,
-        key=lambda move: (
-            move in repairs,
-            move_score(board, move, colour)
-        ),
+    x, y = move.x, move.y
+    tiles = board.tiles
+
+    score = centre_scores(board.size)[(x, y)]
+
+    for nx, ny in neighbours(board.size, x, y):
+
+        tile_colour = tiles[nx][ny].colour
+
+        if tile_colour == colour:
+            score += 2.0
+
+        elif tile_colour is not None:
+            score += 0.5
+
+    return score
+
+
+def prioritise_moves(board, moves, colour):
+    """Batch-score moves using a single board snapshot."""
+
+    size = board.size
+    count = size * size
+
+    (
+        neighbour_table,
+        centre_table,
+        patterns,
+        _
+    ) = fast_geometry(size)
+
+    # Read board colours only once per expansion.
+    cells = [
+        tile.colour
+        for row in board.tiles
+        for tile in row
+    ]
+
+    opponent = Colour.opposite(colour)
+
+    bridge_scores = [0] * count
+    repairs = set()
+
+    # Evaluate all bridge patterns in one pass.
+    for a, b, c, d in patterns:
+
+        a_colour = cells[a]
+        b_colour = cells[b]
+
+        if a_colour == colour:
+
+            if b_colour is None:
+
+                if cells[c] is None and cells[d] is None:
+                    bridge_scores[b] += 1
+
+            elif b_colour == colour:
+
+                c_colour = cells[c]
+                d_colour = cells[d]
+
+                if c_colour == opponent and d_colour is None:
+                    repairs.add(d)
+
+                elif d_colour == opponent and c_colour is None:
+                    repairs.add(c)
+
+        elif a_colour is None and b_colour == colour:
+
+            if cells[c] is None and cells[d] is None:
+                bridge_scores[a] += 1
+
+    scored_moves = []
+
+    for move in moves:
+
+        x, y = move.x, move.y
+
+        if not (0 <= x < size and 0 <= y < size):
+            scored_moves.append(
+                (False, float("-inf"), move)
+            )
+            continue
+
+        index = x * size + y
+
+        if cells[index] is not None:
+            scored_moves.append(
+                (False, float("-inf"), move)
+            )
+            continue
+
+        friendly = 0
+        enemy = 0
+
+        for neighbour in neighbour_table[index]:
+
+            tile_colour = cells[neighbour]
+
+            if tile_colour == colour:
+                friendly += 1
+
+            elif tile_colour is not None:
+                enemy += 1
+
+        score = (
+            4.0 * bridge_scores[index]
+            + 2.0 * friendly
+            + 0.5 * enemy
+            + centre_table[index]
+        )
+
+        scored_moves.append(
+            (index in repairs, score, move)
+        )
+
+    # Stable ordering preserves the original tie behaviour.
+    scored_moves.sort(
+        key=lambda item: (item[0], item[1]),
         reverse=True
     )
 
+    return [
+        item[2]
+        for item in scored_moves
+    ]
 
-def rollout_move(board: Board, moves,
-                 colour: Colour, last_move=None,
-                 sample_size=4):
-    """Select a lightweight heuristic-guided rollout move."""
-    if not moves:
+
+def rollout_move(
+    board,
+    moves,
+    colour,
+    last_move=None,
+    sample_size=2
+):
+    """Fast rollout with tactical bridge protection."""
+
+    count = len(moves)
+
+    if count == 0:
         return None
+
+    if count == 1:
+        return moves[0]
 
     repairs = bridge_repairs(
         board, colour, last_move
     )
 
     if repairs:
+
         legal_repairs = [
             move for move in repairs
             if move in moves
@@ -231,19 +419,49 @@ def rollout_move(board: Board, moves,
         if legal_repairs:
             return random.choice(legal_repairs)
 
-    # Preserve some randomness during simulations.
-    if random.random() < 0.20:
+    # Preserve 50% random exploration.
+    if random.random() < 0.50:
         return random.choice(moves)
 
-    # Evaluate a small sample instead of every legal move.
+    sample_count = min(
+        max(1, sample_size),
+        count
+    )
+
+    # Avoid the general sampling overhead when
+    # selecting the usual two distinct candidates.
+    if sample_count == 2:
+
+        first_index = random.randrange(count)
+        second_index = random.randrange(count - 1)
+
+        if second_index >= first_index:
+            second_index += 1
+
+        first = moves[first_index]
+        second = moves[second_index]
+
+        first_score = fast_rollout_score(
+            board, first, colour
+        )
+
+        second_score = fast_rollout_score(
+            board, second, colour
+        )
+
+        if second_score > first_score:
+            return second
+
+        return first
+
     candidates = random.sample(
         moves,
-        min(max(1, sample_size), len(moves))
+        sample_count
     )
 
     return max(
         candidates,
-        key=lambda move: move_score(
+        key=lambda move: fast_rollout_score(
             board, move, colour
         )
     )
