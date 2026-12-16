@@ -20,6 +20,7 @@ class Group29Agent(AgentBase):
         self.iterations = 500
         self.use_heuristics = True
         self.prune_limit = 20
+        self.use_tactics = False
 
     def make_move(
         self,
@@ -33,7 +34,8 @@ class Group29Agent(AgentBase):
             colour=self.colour,
             iter=self.iterations,
             use_heuristics=self.use_heuristics,
-            prune_limit=self.prune_limit
+            prune_limit=self.prune_limit,
+            use_tactics=self.use_tactics
         )
 
         return search.run()
@@ -79,3 +81,14 @@ class Prune40Agent(Group29Agent):
         super().__init__(colour)
 
         self.prune_limit = 40
+
+
+class TacticalAgent(Group29Agent):
+
+    def __init__(self, colour: Colour):
+        super().__init__(colour)
+
+        self.iterations = 500
+        self.use_heuristics = True
+        self.prune_limit = 20
+        self.use_tactics = True

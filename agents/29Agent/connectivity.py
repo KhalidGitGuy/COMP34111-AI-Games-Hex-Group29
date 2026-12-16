@@ -141,3 +141,55 @@ class HexConnectivity:
             )
 
         raise ValueError("Invalid colour")
+
+    def would_win(self, x, y, colour):
+        """Check whether a legal move would immediately win."""
+
+        size = self.size
+
+        if not (0 <= x < size and 0 <= y < size):
+            return False
+
+        index = x * size + y
+
+        if self.cells[index] is not None:
+            return False
+
+        if colour == Colour.RED:
+            uf = self.red
+            touches_start = x == 0
+            touches_end = x == size - 1
+
+        elif colour == Colour.BLUE:
+            uf = self.blue
+            touches_start = y == 0
+            touches_end = y == size - 1
+
+        else:
+            raise ValueError("Invalid colour")
+
+        start_root = uf.find(self.start)
+        end_root = uf.find(self.end)
+
+        # The player already has a winning connection.
+        if start_root == end_root:
+            return True
+
+        # Check neighbouring friendly components.
+        for neighbour in self.neighbours[index]:
+
+            if self.cells[neighbour] != colour:
+                continue
+
+            root = uf.find(neighbour)
+
+            if root == start_root:
+                touches_start = True
+
+            if root == end_root:
+                touches_end = True
+
+            if touches_start and touches_end:
+                return True
+
+        return touches_start and touches_end

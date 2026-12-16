@@ -15,7 +15,8 @@ from src.Colour import Colour
 
 class MCTS:
     """Optimised Monte Carlo Tree Search with RAVE,
-    Hex heuristics, Union-Find and fast move removal."""
+    Hex heuristics, tactical detection, Union-Find
+    and fast move removal."""
 
     def __init__(
         self,
@@ -26,7 +27,8 @@ class MCTS:
         max_depth: int = 1000,
         stop_rave: int = 200,
         use_heuristics: bool = True,
-        prune_limit: int | None = None
+        prune_limit: int | None = None,
+        use_tactics: bool = False
     ):
         self.game = game
         self.c = exploration
@@ -38,9 +40,41 @@ class MCTS:
 
         self.use_heuristics = use_heuristics
         self.prune_limit = prune_limit
+        self.use_tactics = use_tactics
 
         self.r_nodes = []
         self.played_moves = []
+
+    def tactical_move(self, moves) -> Move | None:
+        """Detect immediate wins and forced defensive moves."""
+
+        connectivity = HexConnectivity(self.game)
+        opponent = Colour.opposite(self.colour)
+
+        # Priority 1: Win immediately whenever possible.
+        for move in moves:
+            if connectivity.would_win(
+                move.x, move.y, self.colour
+            ):
+                return move
+
+        # Priority 2: Detect immediate opponent victories.
+        threats = [
+            move
+            for move in moves
+            if connectivity.would_win(
+                move.x, move.y, opponent
+            )
+        ]
+
+        # A single immediate threat must be blocked.
+        if len(threats) == 1:
+            return threats[0]
+
+        # Multiple immediate threats cannot all be
+        # blocked with one ordinary move.
+        # Allow MCTS to evaluate the position.
+        return None
 
     def run(self) -> Move:
         """Run MCTS without modifying the original board."""
@@ -56,7 +90,9 @@ class MCTS:
         self.root = MCTSNode(data=None, children=[])
 
         try:
-            if not self.get_empty_mv():
+            legal_moves = self.get_empty_mv()
+
+            if not legal_moves:
                 raise ValueError("No legal moves available")
 
             if (
@@ -66,6 +102,17 @@ class MCTS:
                 )
             ):
                 raise ValueError("Game has already ended")
+
+            # Root-level tactical detection.
+            # Avoid expensive search when the move is forced.
+            if self.use_tactics:
+                forced_move = self.tactical_move(legal_moves)
+
+                if forced_move is not None:
+                    return forced_move
+
+            if len(legal_moves) == 1:
+                return legal_moves[0]
 
             for _ in range(max(1, self.iter)):
                 self.r_nodes = []
