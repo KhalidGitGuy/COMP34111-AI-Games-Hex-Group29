@@ -17,10 +17,10 @@ class Group29Agent(AgentBase):
     def __init__(self, colour: Colour):
         super().__init__(colour)
 
-        self.iterations = 500
+        self.iterations = 1000
         self.use_heuristics = True
         self.prune_limit = 20
-        self.use_tactics = False
+        self.use_tactics = True
 
     def make_move(
         self,
@@ -46,8 +46,10 @@ class BaselineAgent(Group29Agent):
     def __init__(self, colour: Colour):
         super().__init__(colour)
 
+        self.iterations = 500
         self.use_heuristics = False
         self.prune_limit = None
+        self.use_tactics = False
 
 
 class HeuristicAgent(Group29Agent):
@@ -55,8 +57,10 @@ class HeuristicAgent(Group29Agent):
     def __init__(self, colour: Colour):
         super().__init__(colour)
 
+        self.iterations = 500
         self.use_heuristics = True
         self.prune_limit = None
+        self.use_tactics = False
 
 
 class Prune10Agent(Group29Agent):
@@ -64,7 +68,19 @@ class Prune10Agent(Group29Agent):
     def __init__(self, colour: Colour):
         super().__init__(colour)
 
+        self.iterations = 500
         self.prune_limit = 10
+        self.use_tactics = False
+
+
+class Prune20Agent(Group29Agent):
+
+    def __init__(self, colour: Colour):
+        super().__init__(colour)
+
+        self.iterations = 500
+        self.prune_limit = 20
+        self.use_tactics = False
 
 
 class Prune30Agent(Group29Agent):
@@ -72,7 +88,9 @@ class Prune30Agent(Group29Agent):
     def __init__(self, colour: Colour):
         super().__init__(colour)
 
+        self.iterations = 500
         self.prune_limit = 30
+        self.use_tactics = False
 
 
 class Prune40Agent(Group29Agent):
@@ -80,7 +98,9 @@ class Prune40Agent(Group29Agent):
     def __init__(self, colour: Colour):
         super().__init__(colour)
 
+        self.iterations = 500
         self.prune_limit = 40
+        self.use_tactics = False
 
 
 class TacticalAgent(Group29Agent):
@@ -92,3 +112,35 @@ class TacticalAgent(Group29Agent):
         self.use_heuristics = True
         self.prune_limit = 20
         self.use_tactics = True
+
+
+class Tactical1000Agent(TacticalAgent):
+
+    def __init__(self, colour: Colour):
+        super().__init__(colour)
+
+        self.iterations = 1000
+
+
+class Tactical2000Agent(TacticalAgent):
+
+    def __init__(self, colour: Colour):
+        super().__init__(colour)
+
+        self.iterations = 2000
+
+
+class Tactical3000Agent(TacticalAgent):
+
+    def __init__(self, colour: Colour):
+        super().__init__(colour)
+
+        self.iterations = 3000
+
+
+class Tactical5000Agent(TacticalAgent):
+
+    def __init__(self, colour: Colour):
+        super().__init__(colour)
+
+        self.iterations = 5000
