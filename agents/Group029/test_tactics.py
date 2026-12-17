@@ -1,7 +1,6 @@
-
 import unittest
 
-from mcts import MCTS
+from agents.Group029.mcts import MCTS
 from src.Board import Board
 from src.Colour import Colour
 from src.Move import Move

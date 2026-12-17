@@ -1,10 +1,10 @@
 class TreeNode:
     __slots__ = "_data", "_children", "_parent"
     
-    def __init__(self, data, children=[], parent=None):
+    def __init__(self, data, children=None, parent=None):
         self._data = data
         # array of nodes children
-        self._children = children
+        self._children = [] if children is None else children
         self._parent = parent
         
     @property
@@ -24,7 +24,7 @@ class TreeNode:
 class MCTSNode(TreeNode):
     __slots__ = "_times_visited", "_wins", "_r_visits", "_r_wins"
     
-    def __init__(self, data, children=[], parent=None):
+    def __init__(self, data, children=None, parent=None):
         super().__init__(data=data, children=children, parent=parent)
         self._times_visited = 0
         self._wins = 0

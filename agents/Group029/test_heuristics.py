@@ -1,11 +1,10 @@
-
 import unittest
 
 from src.Board import Board
 from src.Colour import Colour
 from src.Move import Move
 
-from heuristics import (
+from agents.Group029.heuristics import (
     find_bridges,
     bridge_repairs,
     bridge_creation_score,

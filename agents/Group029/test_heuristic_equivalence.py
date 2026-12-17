@@ -1,8 +1,7 @@
-
 import random
 import unittest
 
-from heuristics import (
+from agents.Group029.heuristics import (
     prioritise_moves,
     move_score,
     bridge_repairs

@@ -1,8 +1,7 @@
-
 import random
 import unittest
 
-from connectivity import HexConnectivity
+from agents.Group029.connectivity import HexConnectivity
 from src.Board import Board
 from src.Colour import Colour
 

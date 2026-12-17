@@ -93,8 +93,6 @@ def cached_move(x, y):
 def fast_geometry(size):
     """Precompute geometry using flattened cell indices."""
 
-    count = size * size
-
     neighbour_table = tuple(
         tuple(
             nx * size + ny
@@ -113,7 +111,6 @@ def fast_geometry(size):
     )
 
     patterns = []
-    endpoint_table = [[] for _ in range(count)]
 
     for a, b, c, d in bridge_patterns(size):
 
@@ -124,14 +121,11 @@ def fast_geometry(size):
 
         patterns.append((ai, bi, ci, di))
 
-        endpoint_table[ai].append((bi, ci, di))
-        endpoint_table[bi].append((ai, ci, di))
 
     return (
         neighbour_table,
         centre_table,
-        tuple(patterns),
-        tuple(tuple(p) for p in endpoint_table)
+        tuple(patterns)
     )
 
 
@@ -287,8 +281,7 @@ def prioritise_moves(board, moves, colour):
     (
         neighbour_table,
         centre_table,
-        patterns,
-        _
+        patterns
     ) = fast_geometry(size)
 
     # Read board colours only once per expansion.
@@ -393,7 +386,9 @@ def rollout_move(
     moves,
     colour,
     last_move=None,
-    sample_size=2
+    sample_size=2,
+    *,
+    pool=None
 ):
     """Fast rollout with tactical bridge protection."""
 
@@ -411,9 +406,10 @@ def rollout_move(
 
     if repairs:
 
+        available = moves if pool is None else pool
         legal_repairs = [
             move for move in repairs
-            if move in moves
+            if move in available
         ]
 
         if legal_repairs:
@@ -465,3 +461,63 @@ def rollout_move(
             board, move, colour
         )
     )
+
+
+@lru_cache(maxsize=None)
+def rollout_geometry(size):
+    neighbours, centres, patterns = fast_geometry(size)
+    repairs = [[] for _ in range(size * size)]
+    for first, second, left, right in patterns:
+        repairs[left].append((first, second, right))
+        repairs[right].append((first, second, left))
+    return neighbours, centres, tuple(tuple(row) for row in repairs)
+
+
+def indexed_rollout_move(cells, moves, colour, previous, geometry):
+    count = len(moves)
+    if count == 1:
+        return moves[0]
+
+    neighbours, centres, repairs = geometry
+    if previous is not None:
+        replies = {
+            reply for first, second, reply in repairs[previous]
+            if cells[first] == colour and cells[second] == colour
+            and cells[reply] is None
+        }
+    else:
+        replies = set()
+        for attacked, attacked_colour in enumerate(cells):
+            if attacked_colour is None or attacked_colour == colour:
+                continue
+            for first, second, reply in repairs[attacked]:
+                if (cells[first] == colour and cells[second] == colour
+                        and cells[reply] is None):
+                    replies.add(reply)
+
+    if replies:
+        return random.choice(sorted(replies))
+
+    if random.random() < 0.50:
+        return random.choice(moves)
+
+    first = random.randrange(count)
+    second = random.randrange(count - 1)
+    if second >= first:
+        second += 1
+
+    first_move, second_move = moves[first], moves[second]
+    first_score = _indexed_score(cells, first_move, colour, neighbours, centres)
+    second_score = _indexed_score(cells, second_move, colour, neighbours, centres)
+    return second_move if second_score > first_score else first_move
+
+
+def _indexed_score(cells, index, colour, neighbours, centres):
+    score = centres[index]
+    for neighbour in neighbours[index]:
+        value = cells[neighbour]
+        if value == colour:
+            score += 2.0
+        elif value is not None:
+            score += 0.5
+    return score

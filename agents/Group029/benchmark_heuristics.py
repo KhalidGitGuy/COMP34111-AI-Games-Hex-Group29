@@ -1,14 +1,18 @@
+if __name__ == "__main__" and not __package__:
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import random
 from time import perf_counter
 from statistics import mean
 
-from mcts import MCTS
+from agents.Group029.mcts import MCTS
 from src.Board import Board
 from src.Colour import Colour
 
 
-def benchmark(iterations, enabled, prune_limit=None):
+def benchmark(iterations, enabled, prune_limit=None, *, tactics=False):
     times = []
 
     for seed in range(5):
@@ -22,7 +26,8 @@ def benchmark(iterations, enabled, prune_limit=None):
             Colour.RED,
             iter=iterations,
             use_heuristics=enabled,
-            prune_limit=prune_limit
+            prune_limit=prune_limit,
+            use_tactics=tactics
         )
 
         start = perf_counter()
@@ -46,6 +51,8 @@ if __name__ == "__main__":
         heuristic = benchmark(iterations, True)
         pruned = benchmark(iterations, True, 20)
 
+        tactical = benchmark(iterations, True, 20, tactics=True)
+        print(f"With tactics: {tactical:.4f}s")
         print(f"Baseline MCTS: {baseline:.4f}s")
         print(f"With heuristics: {heuristic:.4f}s")
         print(f"Heuristics + pruning: {pruned:.4f}s")

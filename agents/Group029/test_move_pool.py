@@ -1,8 +1,7 @@
-
 import random
 import unittest
 
-from move_pool import MovePool
+from agents.Group029.move_pool import MovePool
 from src.Move import Move
 
 

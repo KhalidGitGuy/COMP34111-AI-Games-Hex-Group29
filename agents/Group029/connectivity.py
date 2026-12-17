@@ -35,6 +35,12 @@ class UnionFind:
         self.parent = list(range(size))
         self.weight = [1] * size
 
+    def copy(self):
+        clone = object.__new__(UnionFind)
+        clone.parent = self.parent.copy()
+        clone.weight = self.weight.copy()
+        return clone
+
     def find(self, node):
         parent = self.parent
 
@@ -86,24 +92,36 @@ class HexConnectivity:
                 if colour is not None:
                     self.add_move(x, y, colour)
 
+    def copy(self):
+        clone = object.__new__(HexConnectivity)
+        clone.__dict__ = self.__dict__.copy()
+        clone.cells = self.cells.copy()
+        clone.red = self.red.copy()
+        clone.blue = self.blue.copy()
+        return clone
+
     def add_move(self, x, y, colour):
+        size = self.size
+        if not (0 <= x < size and 0 <= y < size):
+            raise ValueError("Invalid coordinates")
+        self.add_index(x * size + y, colour)
+
+    def add_index(self, index, colour):
         """Update connectivity after placing a stone."""
 
         size = self.size
-
-        if not (0 <= x < size and 0 <= y < size):
+        if not 0 <= index < self.count:
             raise ValueError("Invalid coordinates")
 
         if colour not in (Colour.RED, Colour.BLUE):
             raise ValueError("Invalid colour")
-
-        index = x * size + y
 
         if self.cells[index] is not None:
             raise ValueError("Cell already occupied")
 
         self.cells[index] = colour
 
+        x, y = divmod(index, size)
         if colour == Colour.RED:
             uf = self.red
 
@@ -193,3 +211,38 @@ class HexConnectivity:
                 return True
 
         return touches_start and touches_end
+
+    def winning_pairs(self, moves, colour):
+        uf = self.red if colour == Colour.RED else self.blue
+        start, end = uf.find(self.start), uf.find(self.end)
+        if start == end:
+            return {}
+
+        starts = {}
+        ends = {}
+        by_component = {}
+        for move in moves:
+            i = move.x * self.size + move.y
+            axis = move.x if colour == Colour.RED else move.y
+            roots = {uf.find(j) for j in self.neighbours[i]
+                     if self.cells[j] == colour}
+            near_start = axis == 0 or start in roots
+            near_end = axis == self.size - 1 or end in roots
+            if near_start and not near_end:
+                starts[i] = (move, roots)
+            elif near_end and not near_start:
+                ends[i] = move
+                for root in roots:
+                    by_component.setdefault(root, set()).add(i)
+
+        pairs = {}
+        for i, (first, roots) in starts.items():
+            partners = ends.keys() & self.neighbours[i]
+            for root in roots:
+                partners.update(by_component.get(root, ()))
+            for j in partners:
+                second = ends[j]
+                pairs.setdefault(first, set()).add(second)
+                pairs.setdefault(second, set()).add(first)
+        return pairs
+
